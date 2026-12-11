@@ -1,0 +1,31 @@
+# Python / Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & Credentials (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+aws-credentials
+aws-config
+*credentials*.json
+*secret*
+
+# Large / Raw Artifacts
+*.evtx
+*.pcap
+*.pcapng
+*.jsonl
+evtx_hunt*.csv
+
+# OS
+.DS_Store

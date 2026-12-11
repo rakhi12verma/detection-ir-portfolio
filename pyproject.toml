@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "detection-ir-portfolio"
+version = "0.1.0"
+description = "Detection Engineering, Threat Hunting, SOAR & AI Security Lab Portfolio"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+python_files = ["test_*.py"]
