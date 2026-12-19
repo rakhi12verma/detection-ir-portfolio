@@ -1,0 +1,41 @@
+title: PowerShell Script Block Remote Download and Base64 Decode
+id: c83a1f44-6b29-4d17-9e03-7a4b52e10142
+status: test
+description: Detects PowerShell Script Block Logging (Event ID 4104) combining remote content retrieval with Base64 decoding or dynamic in-memory execution indicators commonly observed in fileless malware loaders.
+references:
+    - https://attack.mitre.org/techniques/T1059/001/
+    - https://attack.mitre.org/techniques/T1027/
+    - https://attack.mitre.org/techniques/T1105/
+author: Rakhi Verma
+date: 2026-12-19
+tags:
+    - attack.execution
+    - attack.stealth
+    - attack.command-and-control
+    - attack.t1059.001
+    - attack.t1027
+    - attack.t1105
+logsource:
+    category: ps_script
+    product: windows
+detection:
+    selection_download:
+        ScriptBlockText|contains:
+            - 'DownloadString'
+            - 'DownloadData'
+            - 'System.Net.WebClient'
+            - 'Net.WebClient'
+    selection_decode_or_exec:
+        ScriptBlockText|contains:
+            - 'FromBase64String'
+            - 'Invoke-Expression'
+            - 'Reflection.Assembly'
+            - 'VirtualAlloc'
+    filter_legit_script_path:
+        Path|contains:
+            - '\Program Files\'
+            - '\Program Files (x86)\'
+    condition: selection_download and selection_decode_or_exec and not filter_legit_script_path
+falsepositives:
+    - Legitimate software deployment, CI/CD, or internal automation scripts downloading and decoding signed payloads (baseline by Path, UserID, and ScriptBlock hash)
+level: high

@@ -1,0 +1,113 @@
+# Interview Preparation Guide: `INC-2026-0142` (Fileless PowerShell via Phishing)
+
+Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](inc-2026-0142-fileless-powershell-phishing.md). Built for **SOC Tier 3/4, Senior Incident Responder, and Detection Engineer** interviews — especially in regulated **financial services** environments.
+
+> [!NOTE]
+> **How to Frame Synthetic vs. Real Experience:** Never pretend synthetic IOCs/hostnames (`FIN-LAP-0241`, `198.51.100[.]25`, `j.smith`) are real customer telemetry. Say: *"I've anonymized the details into a sanitized walkthrough of how I investigate a P1 fileless PowerShell phishing incident end-to-end across CrowdStrike Falcon, Splunk, Proofpoint, and network/identity telemetry."* Interviewers respect confidentiality and discipline!
+
+---
+
+## 1. The 60-Second Executive Pitch
+
+> "A Finance user received an invoice-themed phishing email that Proofpoint initially delivered before retrospectively flipping to malicious. Shortly after user interaction, CrowdStrike Falcon raised a High-severity alert for `WINWORD.EXE` spawning an obfuscated `powershell.exe` process making an outbound HTTPS call to an uncategorized domain. I correlated Falcon (`ProcessRollup2`, `NetworkConnectIP4`, `AsepValueUpdate`) with Splunk Windows/PowerShell (`4688`, `4104`, `4103`, `400/403`), Sysmon (`3`, `10`, `13`, `19–21`, `22`), Proofpoint TAP, Proxy/Firewall/DNS, and AD/Entra auth logs. I proved initial access, confirmed a Base64-decoded WebClient loader and an `HKCU` Run-key persistence attempt, and ruled out LSASS dumping, WMI persistence, and lateral movement from available logs. Before rebooting, we preserved volatile evidence, network-isolated the laptop via Falcon, purged campaign emails via Proofpoint TRAP/CLEAR, revoked user sessions and reset credentials, blocked IOCs at the perimeter, hunted fleet-wide, recommended a reimage, and shipped behavioral Sigma/Splunk/IOA detections plus ASR and macro-blocking recommendations."
+
+---
+
+## 2. The 3-Minute STAR Walkthrough
+
+- **Situation:** High-severity CrowdStrike detection (`ldt-2026-00142`) on a Finance Windows 11 laptop (`FIN-LAP-0241`) for `WINWORD.EXE` spawning obfuscated `powershell.exe` reaching out over TCP/443 to `198.51.100[.]25`.
+- **Task:** Confirm whether this was a true positive or benign Finance macro, prove initial access, scope blast radius and lateral movement, preserve evidence, contain/eradicate cleanly without hurting Finance operations, and prevent recurrence.
+- **Action:**
+  1. **EDR Triage (Falcon):** Reviewed process tree, prevention mode, sensor health, LogScale queries (`ProcessRollup2`, `NetworkConnectIP4`, `DnsRequest`, `AsepValueUpdate`), and ran read-only **RTR** triage after isolation.
+  2. **Initial Access (Proofpoint ATP/TAP):** Traced `MSG-8F32A91`, verified SPF/DKIM/DMARC, confirmed `clicksPermitted` and retrospective verdict flip to Malicious, and scoped all other recipients/clickers.
+  3. **Deep Host Telemetry (Splunk):** Correlated `4688` (validating interactive `SubjectLogonId`), reconstructed multi-part PowerShell `4104` script blocks (`WebClient.DownloadString` + `FromBase64String`), checked `4103` & `400/403` (ruling out PS v2 downgrade), Defender/AMSI (`1116/1117/5001`), and Sysmon (`1/3/7/8/10/11/13/15/19–21/22/23`).
+  4. **Network & Identity:** Validated Proxy (`GET /payload`, `HTTP 200`, `18.6 KB`, *Newly Observed*), Firewall (`ALLOW` TCP/443), DNS, Zeek/JA3, and AD/Entra sign-ins (`4624/4648/4769`, `SigninLogs`, `AADNonInteractiveUserSignInLogs`) for token replay or lateral movement.
+  5. **Containment & Eradication:** Preserved volatile state first, isolated host in Falcon, purged mailboxes, revoked tokens/reset creds, blocked IOCs, hunted fleet-wide (`tstats` + Falcon CQL), and recommended full reimage.
+  6. **Detection & Hardening:** Created Sigma + Splunk + IOA rules and proposed ASR, macro-from-internet blocking, CLM, PS v2 removal, and Newly Observed Domain proxy controls.
+- **Result:** Contained within ~14 minutes from detection (`MTTD ~6.5 min`, `MTTC ~14 min`), zero confirmed lateral movement or credential theft observed, Finance user restored on a clean laptop, and reusable detections deployed.
+
+---
+
+## 3. Top 18 Tough SOC L3/L4 Interview Questions & Crisp Answers
+
+### Q1. "How did you prove it wasn't just a benign Finance Excel/Word macro?"
+- Word spawning obfuscated `powershell.exe` is rare for invoice viewing; **five converging signals** eliminated benign macro: (1) retrospective malicious Proofpoint verdict on the lure, (2) `4104` script block showing `WebClient.DownloadString` + `FromBase64String`, (3) outbound HTTPS to a *Newly Observed / Uncategorized* domain returning `18.6 KB`, (4) unauthorized `HKCU\...\Run\Updater` persistence pointing to `AppData\Roaming`, and (5) no approved IT change/business justification from `j.smith`.
+
+### Q2. "If it's 'fileless' malware, why is there an `Updater.exe` in the Run key?"
+- Modern intrusions are **hybrid**: initial execution and payload decoding occurred **in memory** via PowerShell (`WebClient` + `FromBase64String`), which is why signature AV didn't catch a PE on disk at execution time. The Run key referencing `Updater.exe` represents a **disk-backed persistence attempt** in stage 2. Calling out this distinction demonstrates accuracy instead of buzzword usage.
+
+### Q3. "Why didn't you reboot or kill the laptop immediately when you saw the alert?"
+- Rebooting destroys **volatile memory** where a fileless payload lives (preventing Volatility 3 `malfind` recovery and live socket correlation) and disrupts active DFIR collection. **Falcon Network Containment** cuts C2/lateral traffic while keeping the machine alive for read-only RTR triage and memory capture.
+
+### Q4. "You say there was a URL click at `09:05:41` and `WINWORD.EXE` spawned PowerShell at `09:06:03`. How do you actually prove the two are linked?"
+- Don't hand-wave it! Check **Browser Download History**, **Sysmon Event ID 11** (file creation timestamp & path), and **Sysmon Event ID 15** (`Zone.Identifier` Alternative Data Stream / Mark-of-the-Web `HostUrl` & `ReferrerUrl`). That confirms whether `Invoice_December.docm` came from the clicked URL (landing page/HTML smuggling) or directly from Outlook attachment preview.
+
+### Q5. "How do you correlate PIDs accurately across Windows `4688`, Sysmon, and CrowdStrike Falcon?"
+- Windows `4688` reports PIDs in **hexadecimal** (e.g., `0x12d4` = `4820`).
+- Sysmon and PowerShell `4104` report PIDs in **decimal** (`4820`), and Sysmon adds a unique `ProcessGuid` to avoid PID reuse collisions.
+- CrowdStrike uses a globally unique 64-bit `TargetProcessId` / `ContextProcessId`, storing the OS PID in `RawProcessId`. Always join on `ProcessGuid` (Sysmon) or `ContextProcessId` (Falcon), plus host + timestamp window!
+
+### Q6. "What's wrong with blindly trusting `SubjectLogonId: 0x3E7` under user `j.smith`?"
+- **`0x3E7` is `LOCAL SYSTEM`!** For an interactive user launching Word, `SubjectLogonId` must correlate to `EventCode=4624` (`LogonType` `2` or `10`) for `j.smith`. Seeing `0x3E7` on a user-context Office launch would signal privilege escalation, service-account abuse, or corrupted/spoofed test data.
+
+### Q7. "What if the attacker bypassed PowerShell `4104` Script Block Logging and AMSI?"
+- Mention three checks: (1) **PowerShell v2 downgrade** — check `EventCode=400` for `EngineVersion=2.0` (v2 lacks AMSI and 4104!); (2) **AMSI bypass strings** in `4104`/`4103` or Falcon `ScriptControlScanTelemetry` (`amsiInitFailed`, `AmsiUtils`, patching `AmsiScanBuffer`); (3) **Alternative execution engines** (`System.Management.Automation.dll` loaded via unmanaged PowerShell / `rundll32` / `mshta` / C# binary) — caught via Sysmon `7` / Falcon `ModuleLoad` and `ReflectiveDotNetModuleLoad`.
+
+### Q8. "Did the attacker dump LSASS or move laterally? How do you know?"
+- **Only claim what the telemetry supports.** Sysmon `10` targeting `lsass.exe` and `19–21` (WMI subscriptions) returned **no matching events**. However, absence of Sysmon evidence ≠ proof of total absence — cross-check **Falcon credential-theft detections**, **AD `4624`/`4648`/`4769`**, **Entra `SigninLogs`/`AADNonInteractiveUserSignInLogs`** (cookie/token theft doesn't touch LSASS!), and **Firewall east-west `445/5985/3389`**.
+
+### Q9. "Why didn't Proofpoint, AV, CrowdStrike, or the Firewall stop this?"
+- Frame it as **defense-in-depth timing & visibility gaps**, not tool bashing:
+  - **Proofpoint:** zero-hour domain reputation lag (delivered clean, later flipped malicious).
+  - **AV:** signature engines miss fileless/in-memory loaders.
+  - **Falcon:** policy mode (*Detect* vs *Prevent*) or macro-behavior scoring threshold.
+  - **Proxy:** *Newly Observed / Uncategorized* domains permitted; check TLS inspection.
+  - **NGFW:** standard outbound TCP/443 rule without TI EDL match for a fresh IP.
+
+### Q10. "HTTP `200` with `18,600` bytes received — how do you confirm it wasn't just a 404 HTML page or block page?"
+- Verify `content_type`, `http_status`, `bytes_in` baseline, TLS decryption / proxy inspection payload hash (if enabled), Falcon `ScriptControlScanTelemetry` / memory dump (`malfind`), and **sandbox detonation** of the URL/payload in an isolated environment (never from a corporate workstation).
+
+### Q11. "How did you scope whether other users were compromised?"
+- **4-axis sweep:** (1) Proofpoint campaign search for same sender/subject/URL/attachment SHA256 + `clicksPermitted`; (2) Falcon LogScale fleet hunt for domain, IP, `Updater.exe`, `FromBase64String`; (3) Splunk `tstats` across `Endpoint.Processes` (Office→LOLBin) & `Web` data models (14–30 days lookback); (4) AD/Entra sign-ins & NGFW east-west flows from `10.20.14.25`.
+
+### Q12. "Why recommend a full reimage instead of just deleting the Run key and running an AV scan?"
+- Once arbitrary code executes in memory and writes persistence, you cannot have 100% assurance no secondary implant, DLL search-order hijack, or hidden scheduled task remains. In banking/Finance, **golden-image reimage** after forensic artifact collection is cheaper and safer than risking a sleeper backdoor.
+
+### Q13. "How do you balance containment urgency with Finance business continuity?"
+- Notify Finance manager & IR Lead early; **network-isolate** the laptop (don't blindly disable Finance-critical shared mailboxes or vendor payments without verifying); issue a **clean replacement laptop** quickly after resetting user credentials and verifying no mailbox forwarding/BEC rules exist; keep heightened monitoring for 14 days.
+
+### Q14. "What if the user says they clicked 'Enable Content' out of panic — how do you handle communication?"
+- Keep it **non-punitive and constructive**. Punishing users makes them hide mistakes and slows `MTTD`. Thank them for transparency, document the factual timeline, and feed the lure theme (*urgent invoice update*) into targeted Finance security awareness training.
+
+### Q15. "Your Splunk query uses `join`. What would a senior engineer change for production?"
+- Avoid `join` on high-volume indexes (50,000-row subsearch limit, memory overhead, timeout risk). Use **`tstats` on accelerated CIM Data Models**, **`stats` grouping by correlation key**, or **lookup-based enrichment / Risk-Based Alerting (RBA)** in Splunk ES!
+
+### Q16. "How would you tune your new Office→PowerShell detection to avoid alert fatigue?"
+- Never suppress `powershell.exe` or `winword.exe` broadly. Baseline for 7–14 days, then allowlist **specific approved add-ins/scripts by (Signer + FileHash + Exact CommandLine pattern + Host/Group)**, and use **Risk-Based Alerting (RBA)** — add risk points for `Office → PS`, `FromBase64String`, external network connection, and `HKCU Run` write, alerting when risk score crosses threshold!
+
+### Q17. "Which identity checks matter *most* in modern phishing/fileless attacks in a cloud-hybrid bank?"
+- Password reset alone **does not kill stolen refresh tokens or Kerberos TGTs**! Always: (1) revoke Entra ID refresh tokens (`Revoke-MgUserSignInSession`), (2) confirm no malicious MFA methods / inbox forwarding rules / OAuth consents (`AuditLogs`, `CloudAppEvents`), (3) force KRBTGT/Kerberos ticket expiry considerations if domain compromise is ever suspected (for single-host user reset, standard password reset invalidates future auths, while noting Kerberos lifetime window).
+
+### Q18. "How would your workflow translate if the company uses Microsoft Defender / Sentinel instead of CrowdStrike / Splunk?"
+- Same investigative methodology, different query layer: `DeviceProcessEvents` / `DeviceNetworkEvents` / `DeviceRegistryEvents` (MDE), `EmailEvents` / `UrlClickEvents` (MDO), `SigninLogs` (Entra ID), plus **Defender Live Response** instead of Falcon RTR and **Isolate Device** in MDE. Our repo even includes the ready KQL equivalents and CI-compiled Sigma → Kusto/SPL rules!
+
+---
+
+## 4. Red Flags / Interviewer Traps to Avoid
+
+| Trap | Why Interviewers Dock Points | What To Say Instead |
+| :--- | :--- | :--- |
+| Claiming `0x3E7` is `j.smith`'s Logon ID | `0x3E7` = `LOCAL SYSTEM` | Verify `SubjectLogonId` against `EventCode=4624` (Type `2`/`10`) |
+| Fabricating LSASS dumping / ransomware to sound dramatic | Senior IR values evidence over drama | State negative findings explicitly (*"not observed in available telemetry"*) |
+| Saying "firewall failed" blindly | Standard outbound `TCP/443` rule worked as configured | Distinguish **policy gap / TI gap / TLS visibility gap** from malfunction |
+| Skipping volatile memory before reboot | Wipes fileless payload in RAM | Isolate via EDR first; capture memory/RTR artifacts *before* kill/reimage |
+| Using live URLs in notes / browsing phishing link directly | Unsafe OPSEC | Defang IOCs (`hxxps://`, `[.]`); detonate only in isolated sandbox |
+| Running un-tuned `join` / broad exclusions in prod | Shows junior SIEM engineering | Prefer `tstats`, `stats`, RBA, and narrow signer/hash allowlists |
+
+---
+
+## 5. Quick Pre-Interview Checklist
+- [ ] Memorize the 8-timestamp flow (`09:00` → `09:05` → `09:06:03` → `09:06:08` → `09:06:12` → `09:06:15` → `09:07:02` → `09:12` / `09:20`).
+- [ ] Know **at least 2 exact queries** cold per tool: Falcon CQL (`ProcessRollup2`, `NetworkConnectIP4`), Splunk (`4104` script block, `tstats` Office→LOLBin), Sysmon (`3`, `13`, `22`), Proofpoint TAP.
+- [ ] Practice the **60-second pitch** aloud once without looking at notes.
+- [ ] Be ready to whiteboard the **Mermaid attack chain** and **6 defense-in-depth layers** (`Proofpoint → Macro/ASR → AV/AMSI → Falcon IOA → Proxy/DNS → NGFW`).
