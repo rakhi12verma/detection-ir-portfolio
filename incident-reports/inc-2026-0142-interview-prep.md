@@ -40,7 +40,11 @@ Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](i
 - Rebooting destroys **volatile memory** where a fileless payload lives (preventing Volatility 3 `malfind` recovery and live socket correlation) and disrupts active DFIR collection. **Falcon Network Containment** cuts C2/lateral traffic while keeping the machine alive for read-only RTR triage and memory capture.
 
 ### Q4. "You say there was a URL click at `09:05:41` and `WINWORD.EXE` spawned PowerShell at `09:06:03`. How do you actually prove the two are linked?"
-- Don't hand-wave it! Check **Browser Download History**, **Sysmon Event ID 11** (file creation timestamp & path), and **Sysmon Event ID 15** (`Zone.Identifier` Alternative Data Stream / Mark-of-the-Web `HostUrl` & `ReferrerUrl`). That confirms whether `Invoice_December.docm` came from the clicked URL (landing page/HTML smuggling) or directly from Outlook attachment preview.
+- Don't hand-wave it — clicking an `https://` URL opens a **browser**, not Word! Walk through the 3 possibilities (**Scenario A:** URL served `.docm` or HTML-smuggled it into `Downloads\`; **Scenario B:** parallel dual-delivery lure where user clicked `/verify` then opened the attached `.docm` from Outlook; **Scenario C:** `ms-word:ofe|u|...` Office URI handler). Prove which occurred using **Sysmon `15` (`Zone.Identifier` / MotW `HostUrl` & `ReferrerUrl`)**, **Sysmon `11` (`Downloads\` vs `Content.Outlook\`)**, **browser download history + proxy logs**, and **`WINWORD.EXE`'s parent process and command line** (`msedge.exe`/`explorer.exe` vs `OUTLOOK.EXE`).
+
+### Q4b. "What exactly was inside the PowerShell command line and decoded `4104` script block?"
+- **Outer command line (`4688`/Falcon):** `powershell.exe -nop -w hidden -ep bypass -enc <base64>` (decode offline as **UTF-16LE**, never run it!).
+- **Inner decoded `4104` script block:** optional `Start-Sleep`/host recon, remote download cradle (`WebClient.DownloadString` or `iwr`/`irm`/`HttpClient`), `FromBase64String` into RAM, conceptual in-memory execution (`IEX`, `Reflection.Assembly::Load`, or Win32 memory allocation), and `Set-ItemProperty` writing `HKCU:\...\Run\Updater` (**`HKCU`, not `HKLM`**, because `j.smith` lacks local admin!). Also watch for obfuscation (string splitting, backticks, `-f` format strings) and AMSI/ETW tamper strings.
 
 ### Q5. "How do you correlate PIDs accurately across Windows `4688`, Sysmon, and CrowdStrike Falcon?"
 - Windows `4688` reports PIDs in **hexadecimal** (e.g., `0x12d4` = `4820`).
