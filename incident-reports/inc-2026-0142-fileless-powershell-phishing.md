@@ -77,6 +77,73 @@ flowchart LR
 | **Browser History SQLite** | Shows `/verify` + Downloads table entry | Shows `/verify` visit only (no download) | Redirect / protocol launch |
 | **`WINWORD.EXE` Parent & CommandLine** | `msedge.exe` / `chrome.exe` / `explorer.exe` + `Downloads\` | `OUTLOOK.EXE` + `Content.Outlook\` | Remote URL directly in `CommandLine` |
 
+### Exact CrowdStrike Falcon Process Trees (All 3 Scenarios)
+
+#### Scenario A — Direct Causal Link (Browser Download / HTML Smuggling from `/verify`)
+```text
+OUTLOOK.EXE  (PID 1980)
+  └── msedge.exe  (PID 2410)  [CommandLine: "...msedge.exe" "hxxps://invoice-review-example[.]com/verify"]
+        ├── [DnsRequest]          invoice-review-example[.]com -> 198.51.100[.]25
+        ├── [NetworkConnectIP4]   198.51.100[.]25:443 (TCP)
+        └── [FileWritten]         C:\Users\j.smith\Downloads\Invoice_December.docm  (+ Zone.Identifier MotW = ZoneId=3)
+
+explorer.exe  (PID 1420)          <-- Separate Falcon root if user opened from File Explorer / Downloads!
+  └── WINWORD.EXE  (PID 3104)     [CommandLine: "...WINWORD.EXE" /n "C:\Users\j.smith\Downloads\Invoice_December.docm"]
+        └── powershell.exe  (PID 4820)  <-- [ALERT: ldt-2026-00142 · HIGH]
+              [CommandLine: powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand <BASE64_UTF16LE>]
+              ├── [ScriptControlScanTelemetry]  WebClient.DownloadString + FromBase64String
+              ├── [DnsRequest]                  invoice-review-example[.]com -> 198.51.100[.]25  (09:06:12)
+              ├── [NetworkConnectIP4]           198.51.100[.]25:443  (09:06:15 · GET /payload)
+              └── [AsepValueUpdate]             HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater
+                                                -> C:\Users\j.smith\AppData\Roaming\Microsoft\Windows\Updater.exe  (09:07:02)
+```
+*(Falcon UI nuance: if the user clicked the **Downloads popup inside Edge**, Edge may spawn `WINWORD.EXE` directly; if double-clicked in File Explorer, link the two roots via `FileWritten` + `Zone.Identifier` / `Sysmon 15` + timestamps.)*
+
+#### Scenario B — Parallel Dual-Delivery Lure (Clicked `/verify`, Then Opened Email Attachment)
+```text
+OUTLOOK.EXE  (PID 1980)
+  │
+  ├── [Branch 1 — 09:05:41 · User clicked /verify URL]
+  │     └── msedge.exe  (PID 2410)  [CommandLine: "...msedge.exe" "hxxps://invoice-review-example[.]com/verify"]
+  │           ├── [DnsRequest]          invoice-review-example[.]com -> 198.51.100[.]25
+  │           └── [NetworkConnectIP4]   198.51.100[.]25:443  (fake invoice page / HTML only — NO .docm download!)
+  │
+  └── [Branch 2 — 09:06:01 · User opened Invoice_December.docm directly from Outlook]
+        ├── [FileWritten]         C:\Users\j.smith\AppData\Local\Microsoft\Windows\INetCache\Content.Outlook\<ID>\Invoice_December.docm
+        └── WINWORD.EXE  (PID 3104)  [CommandLine: "...WINWORD.EXE" /n "...\Content.Outlook\<ID>\Invoice_December.docm"]
+              └── powershell.exe  (PID 4820)  <-- [ALERT: ldt-2026-00142 · HIGH]
+                    [CommandLine: powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand <BASE64_UTF16LE>]
+                    ├── [ScriptControlScanTelemetry]  WebClient.DownloadString + FromBase64String
+                    ├── [DnsRequest]                  invoice-review-example[.]com -> 198.51.100[.]25  (09:06:12)
+                    ├── [NetworkConnectIP4]           198.51.100[.]25:443  (09:06:15 · GET /payload)
+                    └── [AsepValueUpdate]             HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater
+                                                      -> C:\Users\j.smith\AppData\Roaming\Microsoft\Windows\Updater.exe  (09:07:02)
+```
+
+#### Scenario C — Office URI Protocol Handler (`ms-word:ofe|u|...`)
+```text
+OUTLOOK.EXE  (PID 1980)
+  └── msedge.exe  (PID 2410)  [CommandLine: "...msedge.exe" "hxxps://invoice-review-example[.]com/verify"]
+        ├── [DnsRequest]          invoice-review-example[.]com -> 198.51.100[.]25
+        ├── [NetworkConnectIP4]   198.51.100[.]25:443  (redirects to ms-word:ofe|u|hxxps://invoice-review-example[.]com/Invoice_December.docm)
+        └── protocolhandler.exe  (PID 2890)   [Note: may also appear directly as msedge.exe -> WINWORD.EXE]
+              └── WINWORD.EXE  (PID 3104)     [CommandLine: "...WINWORD.EXE" "hxxps://invoice-review-example[.]com/Invoice_December.docm"]
+                    ├── [NetworkConnectIP4]   198.51.100[.]25:443  (Word itself fetches remote .docm / template!)
+                    └── powershell.exe  (PID 4820)  <-- [ALERT: ldt-2026-00142 · HIGH]
+                          [CommandLine: powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand <BASE64_UTF16LE>]
+                          ├── [ScriptControlScanTelemetry]  WebClient.DownloadString + FromBase64String
+                          ├── [DnsRequest]                  invoice-review-example[.]com -> 198.51.100[.]25  (09:06:12)
+                          ├── [NetworkConnectIP4]           198.51.100[.]25:443  (09:06:15 · GET /payload)
+                          └── [AsepValueUpdate]             HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Updater
+                                                            -> C:\Users\j.smith\AppData\Roaming\Microsoft\Windows\Updater.exe  (09:07:02)
+```
+
+| Falcon Tree Signal | Scenario A (Browser Download) | Scenario B (Outlook Attachment) | Scenario C (Office URI) |
+| :--- | :--- | :--- | :--- |
+| **`WINWORD.EXE` Parent** | `explorer.exe` (or `msedge.exe`) | `OUTLOOK.EXE` | `protocolhandler.exe` / `msedge.exe` |
+| **Path in `CommandLine`** | `Downloads\Invoice_December.docm` | `INetCache\Content.Outlook\...\Invoice_December.docm` | `hxxps://invoice-review-example[.]com/...` |
+| **Who Connects to `198.51.100[.]25`?** | `msedge.exe` + `powershell.exe` | `msedge.exe` + `powershell.exe` | `msedge.exe` + **`WINWORD.EXE`** + `powershell.exe` |
+
 ---
 
 ## 3. Reconstructed Timeline (All Sources Correlated)
