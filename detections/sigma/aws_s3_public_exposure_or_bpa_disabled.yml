@@ -1,0 +1,37 @@
+title: AWS S3 Bucket Public Access Block Disabled or Public Policy Applied
+id: d49b2c18-5a71-4e92-b014-6c9f23010101
+status: test
+description: Detects AWS CloudTrail events disabling S3 Block Public Access or modifying bucket policies/ACLs to expose buckets publicly.
+references:
+    - https://attack.mitre.org/techniques/T1530/
+    - https://attack.mitre.org/techniques/T1562/008/
+author: Rakhi Verma
+date: 2026-12-22
+tags:
+    - attack.collection
+    - attack.stealth
+    - attack.t1530
+logsource:
+    product: aws
+    service: cloudtrail
+detection:
+    selection_source:
+        eventSource: s3.amazonaws.com
+    selection_bpa_disable:
+        eventName:
+            - DeleteBucketPublicAccessBlock
+            - PutAccountPublicAccessBlock
+    selection_policy_acl:
+        eventName:
+            - PutBucketPolicy
+            - PutBucketAcl
+        requestParameters.bucketPolicy|contains:
+            - '"Principal":"\*"'
+            - '"Principal": "\*"'
+    filter_security_automation:
+        userIdentity.arn|contains:
+            - ':role/SecurityAutomationRole'
+    condition: selection_source and (selection_bpa_disable or selection_policy_acl) and not filter_security_automation
+falsepositives:
+    - Intentionally public static website hosting buckets managed via approved Terraform pipelines (baseline by bucket name and CI role)
+level: high
