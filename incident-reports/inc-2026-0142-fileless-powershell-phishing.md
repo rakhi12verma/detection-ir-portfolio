@@ -267,6 +267,24 @@ EmailEvents
 
 ### 5.3 Tool 3 — Splunk: Windows Security, PowerShell, Defender/AMSI & System Logs
 
+#### Windows Event IDs Used in This Investigation (Quick Reference Table)
+
+| Event ID | Log Channel | Use / What It Detects | Role / Finding in `INC-2026-0142` |
+| :--- | :--- | :--- | :--- |
+| **`4688`** | Security | Process creation *(with command-line auditing; PID in **hex**)* | **HIT:** `WINWORD.EXE` (`3104`) → `powershell.exe` (`4820`) |
+| **`4624` / `4625`** | Security | Successful / failed logon (`Type 2` interactive, `3` network, `10` RDP) | Verified `j.smith` interactive `SubjectLogonId` (`0x1F4A8C`, **not** `0x3E7`) |
+| **`4634` / `4648`** | Security | Logoff / explicit credentials used | Ruled out unexpected credential switching / lateral auth |
+| **`4672`** | Security | Special privileges assigned to new logon | Ruled out unexpected admin privilege elevation |
+| **`4698` / `4702`** | Security | Scheduled Task created / updated | Negative persistence check (**none observed**) |
+| **`4768` / `4769` / `4776`** | Security | Kerberos TGT / TGS (watch `0x17` RC4!) / NTLM auth | Negative Kerberoasting / lateral auth check (**none observed**) |
+| **`7045`** | System | New Windows service installed | Negative persistence / PsExec check (**none observed**) |
+| **`1102` / `104`** | Security / System | Audit log / System log cleared | Anti-forensics tampering check (**none observed**) |
+| **`4104`** | PS Operational | **Script Block Logging** *(logs decoded script text!)* | **HIT:** `WebClient.DownloadString` + `FromBase64String` |
+| **`4103`** | PS Operational | Module / pipeline execution logging | **HIT:** `WebClient` cmdlet/method & parameter context |
+| **`400` / `403` / `800`** | PS Operational / Classic | PowerShell engine start / stop + `EngineVersion` | Session window + **PS v2 downgrade check** (`v2.0` skips `4104` & AMSI!) |
+| **`1116` / `1117` / `1118`** | Defender / AMSI | Malware/script detection & remediation action | Checked whether AMSI/Defender flagged or missed the loader |
+| **`5001` / `5007`** | Defender | Real-time protection disabled / config changed | Defense-evasion check (**no tampering observed**) |
+
 #### A. Windows Security Event ID `4688` — Process Creation
 ```spl
 index=windows source="WinEventLog:Security" EventCode=4688 Computer="FIN-LAP-0241"
@@ -399,20 +417,20 @@ index=windows Computer="FIN-LAP-0241"
 
 ### 5.4 Tool 4 — Splunk: Sysmon Deep Dive (Complete Post-Exploitation Telemetry)
 
-| Sysmon EID | Purpose in `INC-2026-0142` | Illustrative Finding |
-| :--- | :--- | :--- |
-| **`1`** | Process Creation (with `ProcessGuid`, hashes, `ParentCommandLine`) | `WINWORD.EXE` → `powershell.exe` (PID `4820`) |
-| **`3`** | Network Connection | `powershell.exe` → `198.51.100[.]25:443` (`09:06:15`) |
-| **`7`** | Image / DLL Loaded (reflects `.NET` / unmanaged DLL side-loading) | Inspect unsigned/temp-path DLLs loaded by `powershell.exe` |
-| **`8`** | CreateRemoteThread (process injection) | None observed *(verify against Falcon `ProcessInjected`)* |
-| **`10`** | Process Access (targeting `lsass.exe` for credential dumping) | **No suspicious LSASS access observed** |
-| **`11`** | File Create (dropper / `Updater.exe` / `.docm` staging) | Verify whether `Updater.exe` hit disk or existed transiently |
-| **`12/13/14`** | Registry Create / Value Set / Rename | **EID `13`: `HKCU\...\Run\Updater` → `Updater.exe` (`09:07:02`)** |
-| **`15`** | FileCreateStreamHash (**Mark-of-the-Web `Zone.Identifier`**) | Traces source URL/referrer of `Invoice_December.docm` |
-| **`17/18`** | Named Pipe Created / Connected (Cobalt Strike / C2 indicator) | None observed |
-| **`19/20/21`** | WMI EventFilter / EventConsumer / Binding persistence | **No WMI persistence observed** |
-| **`22`** | DNS Query | `powershell.exe` queried `invoice-review-example[.]com` → `198.51.100[.]25` (`09:06:12`) |
-| **`23/26`** | File Delete (archived / detected — anti-forensics check) | Check if attacker deleted `Updater.exe` or `.docm` |
+| Sysmon EID | Event Name | Use / What It Detects | Role / Finding in `INC-2026-0142` |
+| :--- | :--- | :--- | :--- |
+| **`1`** | Process Creation | Process tree with decimal PID, unique `ProcessGuid`, hashes & `ParentCommandLine` | **HIT:** `WINWORD.EXE` → `powershell.exe` (PID `4820`) |
+| **`3`** | Network Connection | Exact outbound/inbound IP:port mapped to originating process | **HIT:** `powershell.exe` → `198.51.100[.]25:443` (`09:06:15`) |
+| **`7`** | Image / DLL Loaded | Unsigned / temp-path DLL loads & `.NET` side-loading | Checked unexpected modules loaded by `powershell.exe` |
+| **`8`** | CreateRemoteThread | Cross-process memory injection into another process | Negative check (**none observed**; cross-checked Falcon) |
+| **`10`** | Process Access | Memory reads targeting **`lsass.exe`** (credential dumping) | **Negative:** no suspicious LSASS access observed |
+| **`11`** | File Create | Tracks dropped binaries or lure staging paths (`Downloads\` vs `Content.Outlook\`) | Verify whether `Updater.exe` or `.docm` hit disk |
+| **`12 / 13 / 14`** | Registry Create / Set / Rename | ASEP persistence keys (`Run`, `RunOnce`, `Winlogon`) | **HIT (EID `13`):** `HKCU\...\Run\Updater` → `Updater.exe` (`09:07:02`) |
+| **`15`** | FileCreateStreamHash | **Mark-of-the-Web (`Zone.Identifier`)** source URL/referrer | **Proves** whether `.docm` came from `/verify` URL vs. Outlook |
+| **`17 / 18`** | Named Pipe Create / Connect | C2 framework IPC indicators (e.g., Cobalt Strike pipes) | Negative check (**none observed**) |
+| **`19 / 20 / 21`** | WMI Filter / Consumer / Binding | Fileless WMI event subscription persistence | **Negative:** no WMI persistence observed |
+| **`22`** | DNS Query | Ties domain lookup directly to originating `Image` + `ProcessId` | **HIT:** `powershell.exe` → `invoice-review-example[.]com` (`09:06:12`) |
+| **`23 / 26`** | File Delete (Archived / Detected) | Anti-forensics deletion of dropper/lure artifacts | Check whether `Updater.exe` or `.docm` existed transiently |
 
 #### Key Sysmon SPL Queries
 ```spl
