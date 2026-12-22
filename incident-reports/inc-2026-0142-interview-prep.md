@@ -102,6 +102,29 @@ Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](i
 | **Fileless vs Hybrid** | Stage-2 `WebClient`+`FromBase64String` ran **in RAM** (fileless); Run key → `Updater.exe` = **hybrid** persistence attempt |
 | **6 Defense Layers** | `Proofpoint` → `Macro/ASR` → `AV/AMSI` → `Falcon IOA` → `Proxy/DNS` → `NGFW` |
 
+### E. Queries I Used & Their Exact Purpose (Quick Revision List)
+
+| # | Tool | Compact Query (Copy / Revise Cold) | Purpose (Why I Ran It) |
+| :--- | :--- | :--- | :--- |
+| **1** | **Falcon CQL** | `#event_simpleName=ProcessRollup2 ComputerName="FIN-LAP-0241" \| ImageFileName=/(powershell\|pwsh\|cmd\|mshta\|wscript\|cscript\|rundll32)\.exe/i` | Pull full parent→child process tree, `CommandLine`, SHA256, `TargetProcessId` & `RawProcessId` |
+| **2** | **Falcon CQL** | `#event_simpleName=/(NetworkConnectIP4\|DnsRequest)/ ComputerName="FIN-LAP-0241" \| (RemoteAddressIP4="198.51.100.25" OR DomainName=/invoice-review-example\.com/i)` | Tie outbound HTTPS & DNS lookup directly to `powershell.exe` via `ContextProcessId` |
+| **3** | **Falcon CQL** | `#event_simpleName=/(AsepValueUpdate\|RegGenericValueUpdate)/ ComputerName="FIN-LAP-0241" \| RegObjectName=/CurrentVersion\\(Run\|RunOnce)/i` | Detect `HKCU\...\Run\Updater` persistence modification on the endpoint |
+| **4** | **Falcon CQL** | `#event_simpleName=/(ScriptControlScanTelemetry\|ReflectiveDotNetModuleLoad\|ProcessInjected)/ ComputerName="FIN-LAP-0241"` | Check in-memory injection, reflective `.NET` loads & AMSI script scans |
+| **5** | **Falcon CQL** | `(#event_simpleName=DnsRequest DomainName=/invoice-review-example\.com/i) OR (#event_simpleName=NetworkConnectIP4 RemoteAddressIP4="198.51.100.25") \| groupBy([ComputerName, #event_simpleName])` | **Fleet-wide IOC hunt** — check if any other endpoint contacted the attacker |
+| **6** | **Proofpoint (SPL)** | `index=proofpoint ("MSG-8F32A91" OR "vendor-example.com" OR "invoice-review-example.com" OR "Invoice_December.docm") \| stats values(recipient) values(action) values(threatStatus) by sender subject` | Prove initial access, retrospective Malicious verdict flip, & scope all other recipients/clickers |
+| **7** | **Splunk (`4688`)** | `index=windows EventCode=4688 Computer="FIN-LAP-0241" \| eval pid_dec=tonumber(replace(ProcessId,"^0x",""),16) \| table _time SubjectUserName SubjectLogonId NewProcessName CreatorProcessName pid_dec Process_Command_Line` | Confirm `WINWORD.EXE` → `powershell.exe`, convert hex PID→dec, & validate interactive `SubjectLogonId` |
+| **8** | **Splunk (`4104`)** | `index=windows EventCode=4104 Computer="FIN-LAP-0241" \| sort 0 ScriptBlockId MessageNumber \| stats list(ScriptBlockText) as FullScript by ProcessID ScriptBlockId \| where match(FullScript,"(?i)(WebClient\|DownloadString\|FromBase64String\|IEX)")` | Reassemble fragmented script blocks & prove remote download + Base64 decode in RAM |
+| **9** | **Splunk (`400/403/1116/5001`)** | `index=windows Computer="FIN-LAP-0241" EventCode IN (400,403,800,1116,1117,5001,5007,4698,7045,1102)` | Check **PS v2 downgrade** (`EngineVersion=2.0`), Defender/AMSI tamper, scheduled tasks, services & log clears |
+| **10** | **Sysmon (`1/11/15/23`)** | `index=sysmon EventCode IN (1,11,15,23,26) Computer="FIN-LAP-0241" \| table _time EventCode Image ProcessGuid TargetFilename Contents Hash` | Track dropped files, deleted artifacts & **`Zone.Identifier` MotW** (URL download vs. Outlook attachment!) |
+| **11** | **Sysmon (`3/22`)** | `index=sysmon EventCode IN (3,22) Computer="FIN-LAP-0241" (Image="*powershell*" OR DestinationIp="198.51.100.25" OR QueryName="*invoice-review-example*")` | Link exact `powershell.exe` `ProcessGuid` to DNS resolution (`09:06:12`) & TCP/443 (`09:06:15`) |
+| **12** | **Sysmon (`13` / `10` / `19–21`)** | `index=sysmon Computer="FIN-LAP-0241" ((EventCode=13 TargetObject="*CurrentVersion\\Run*") OR (EventCode=10 TargetImage="*\\lsass.exe") OR EventCode IN (19,20,21))` | Confirm Run-key persistence (`13`) & run negative checks for LSASS dump (`10`) & WMI (`19–21`) |
+| **13** | **Proxy / FW / DNS** | `index=proxy src_ip="10.20.14.25" url="*invoice-review-example.com*"` · `index=firewall src_ip="10.20.14.25" dest_ip="198.51.100.25"` · `index=dns src_ip="10.20.14.25" query="*invoice-review-example*"` | Verify `GET /payload` (`200`, `18.6 KB`, *Newly Observed*), TLS decryption status, `ALLOW` rule & DNS TTL |
+| **14** | **Zeek / `tshark`** | `index=zeek ("10.20.14.25" "198.51.100.25") \| table _time server_name ja3 ja3s orig_bytes resp_bytes` · `tshark -r cap.pcap -Y "ip.addr==198.51.100.25 \|\| dns.qry.name contains \"invoice-review-example\""` | Fingerprint TLS (`JA3/JA3S`) & inspect DNS/SNI **even when TLS decryption is disabled** |
+| **15** | **AD / Entra ID** | `index=windows EventCode IN (4624,4625,4648,4768,4769,4776) TargetUserName="j.smith"` · KQL: `SigninLogs \| where UserPrincipalName =~ "j.smith@company.example"` | Confirm session attribution & rule out **token replay** / anomalous sign-in / Kerberoasting |
+| **16** | **Splunk `tstats` (Fleet)** | `\| tstats summariesonly=true count values(Processes.process) from datamodel=Endpoint.Processes where Processes.parent_process_name IN ("WINWORD.EXE","EXCEL.EXE") AND Processes.process_name IN ("powershell.exe","cmd.exe","mshta.exe") by Processes.dest` | Fast **enterprise-wide 14–30d hunt** for Office→LOLBin across all endpoints without `join` overhead |
+
+*(Full copy-paste versions with all fields live in [`inc-2026-0142-fileless-powershell-phishing.md`](inc-2026-0142-fileless-powershell-phishing.md).)*
+
 ---
 
 ## 4. Top 19 Tough SOC L3/L4 Interview Questions & Crisp Answers
