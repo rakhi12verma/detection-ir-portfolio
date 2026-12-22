@@ -7,9 +7,20 @@ Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](i
 
 ---
 
-## 1. The 60-Second Executive Pitch
+## 1. Exact Interview Briefings (Pick Your Length)
 
-> "A Finance user received an invoice-themed phishing email that Proofpoint initially delivered before retrospectively flipping to malicious. Shortly after user interaction, CrowdStrike Falcon raised a High-severity alert for `WINWORD.EXE` spawning an obfuscated `powershell.exe` process making an outbound HTTPS call to an uncategorized domain. I correlated Falcon (`ProcessRollup2`, `NetworkConnectIP4`, `AsepValueUpdate`) with Splunk Windows/PowerShell (`4688`, `4104`, `4103`, `400/403`), Sysmon (`3`, `10`, `13`, `19–21`, `22`), Proofpoint TAP, Proxy/Firewall/DNS, and AD/Entra auth logs. I proved initial access, confirmed a Base64-decoded WebClient loader and an `HKCU` Run-key persistence attempt, and ruled out LSASS dumping, WMI persistence, and lateral movement from available logs. Before rebooting, we preserved volatile evidence, network-isolated the laptop via Falcon, purged campaign emails via Proofpoint TRAP/CLEAR, revoked user sessions and reset credentials, blocked IOCs at the perimeter, hunted fleet-wide, recommended a reimage, and shipped behavioral Sigma/Splunk/IOA detections plus ASR and macro-blocking recommendations."
+### A. 20-Second Opening Hook (If They Say *"Briefly tell me about a recent case"*)
+> "A Finance laptop (`FIN-LAP-0241`) triggered a High CrowdStrike alert after an invoice phishing email led `WINWORD.EXE` to spawn obfuscated PowerShell that fetched a Base64-encoded payload into memory over HTTPS and tried `HKCU` Run-key persistence. I correlated Falcon, Proofpoint, Splunk (Windows/PowerShell/Sysmon), network, and identity logs, ruled out LSASS dumping, WMI persistence, and lateral movement, isolated without rebooting to protect RAM, purged mailboxes, rotated credentials, hunted fleet-wide, recommended a reimage, and shipped Sigma/IOA detections."
+
+### B. 60-Second Executive Brief (For Hiring Managers / CISOs)
+> "A Finance user received an invoice-themed phishing email (`MSG-8F32A91`) that Proofpoint initially delivered before retrospectively flipping to malicious. Shortly after user interaction, CrowdStrike Falcon raised a High-severity alert (`ldt-2026-00142`) for `WINWORD.EXE` spawning an obfuscated `powershell.exe` process making an outbound HTTPS call to an uncategorized domain (`198.51.100[.]25:443`). I correlated Falcon (`ProcessRollup2`, `NetworkConnectIP4`, `AsepValueUpdate`) with Splunk Windows/PowerShell (`4688`, `4104`, `4103`, `400/403`), Sysmon (`3`, `10`, `13`, `15`, `19–21`, `22`), Proofpoint TAP, Proxy/Firewall/DNS, and AD/Entra auth logs. I proved initial access, confirmed a Base64-decoded WebClient loader and an `HKCU` Run-key persistence attempt, and ruled out LSASS dumping, WMI persistence, and lateral movement from available logs. Before rebooting, we preserved volatile evidence, network-isolated the laptop via Falcon, purged campaign emails via Proofpoint TRAP/CLEAR, revoked user sessions and reset credentials, blocked IOCs at the perimeter, hunted fleet-wide, recommended a reimage, and shipped behavioral Sigma/Splunk/IOA detections plus ASR and macro-blocking recommendations."
+
+### C. One-Line Timeline Anchor (Memorize Cold)
+```text
+09:00 Email Delivered → 09:05:41 URL Click (verify MotW!) → 09:06:03 WINWORD→PS (4688/3104→4820)
+→ 09:06:08 WebClient+B64 (4104) → 09:06:12 DNS (Sysmon 22) → 09:06:15 GET /payload 200 OK 18.6KB (Sysmon 3/Proxy)
+→ 09:07:02 HKCU Run Updater (Sysmon 13) → 09:12:30 Triage → 09:20 Isolate, Purge, Revoke, Hunt, Reimage
+```
 
 ---
 
@@ -28,7 +39,72 @@ Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](i
 
 ---
 
-## 3. Top 18 Tough SOC L3/L4 Interview Questions & Crisp Answers
+## 3. Crisp Revision Sheet — Event IDs, Sysmon IDs & Other Logs Checked
+
+> *Scan this single section 10 minutes before any interview to recall every ID, log plane, and **why** you checked it.*
+
+### A. Windows Security, PowerShell & Defender Event IDs
+
+| Event ID | Log Channel | What It Tells You | Role / Finding in `INC-2026-0142` |
+| :--- | :--- | :--- | :--- |
+| **`4688`** | Security | Process creation *(PID in **hex**, e.g., `0x12D4`)* | **HIT:** `WINWORD.EXE` → `powershell.exe` (`-nop -w hidden -ep bypass -enc`) |
+| **`4624` / `4625`** | Security | Successful / failed logon (`Type 2` interactive, `3` network, `10` RDP) | Verified `j.smith` interactive `SubjectLogonId` (NOT `0x3E7` SYSTEM!) |
+| **`4634` / `4648`** | Security | Logoff / explicit credentials used | Checked post-`09:06` anomalies & lateral auth (**none observed**) |
+| **`4672`** | Security | Special privileges assigned at logon | Ruled out unexpected admin privilege elevation |
+| **`4698` / `4702`** | Security | Scheduled Task created / updated | Persistence negative check (**none observed**) |
+| **`4768` / `4769` / `4776`** | Security | Kerberos TGT / TGS (watch `0x17` RC4!) / NTLM auth | Lateral movement / Kerberoasting check (**none observed**) |
+| **`7045`** | System | New Windows service installed | Persistence / PsExec check (**none observed**) |
+| **`1102` / `104`** | Security / System | Audit / System event log cleared | Anti-forensics / tampering check (**none observed**) |
+| **`4104`** | PS Operational | **Script Block Logging** *(auto-deobfuscated!)* | **HIT:** `WebClient.DownloadString` + `FromBase64String` *(join by `ScriptBlockId` + `MessageNumber`)* |
+| **`4103`** | PS Operational | Module / pipeline execution logging | **HIT:** `WebClient` module & parameter context |
+| **`400` / `403` / `800`** | PS Operational / Classic | Engine start / stop + **`EngineVersion`** | Session window + **PS v2 downgrade check** (`v2.0` bypasses `4104` & AMSI!) |
+| **`1116` / `1117` / `1118`** | Defender / AMSI | Malware / script detected / action taken | Checked whether AMSI/Defender flagged or missed the loader |
+| **`5001` / `5007`** | Defender | Real-time protection disabled / config changed | Defense-evasion check (**no tampering observed**) |
+
+### B. Sysmon Event IDs (Quick Memory Table)
+
+| Sysmon ID | Event Name | Why You Check It | `INC-2026-0142` Status |
+| :--- | :--- | :--- | :--- |
+| **`1`** | Process Creation | Decimal PID + unique `ProcessGuid`, hashes, `ParentCommandLine` | **HIT:** `WINWORD.EXE` → `powershell.exe` (`4820`) |
+| **`3`** | Network Connection | Exact process→IP:port attribution | **HIT:** `powershell.exe` → `198.51.100[.]25:443` (`09:06:15`) |
+| **`7`** | Image / DLL Loaded | Unsigned / temp-path DLL or `.NET` side-loading | Checked unexpected modules loaded by `powershell.exe` |
+| **`8`** | CreateRemoteThread | Cross-process injection (e.g., into `explorer.exe`) | Negative check (**none observed**; cross-check Falcon) |
+| **`10`** | Process Access | Credential dumping targeting **`lsass.exe`** | **Negative:** no suspicious LSASS access observed |
+| **`11`** | File Create | Where `.docm` / `Updater.exe` hit disk (`Downloads\` vs `Content.Outlook\`) | Verify dropper staging & `.docm` save location |
+| **`12 / 13 / 14`** | Registry Create / Set / Rename | Persistence keys (`Run`, `RunOnce`, `Winlogon`) | **HIT (EID `13`):** `HKCU\...\Run\Updater` → `Updater.exe` (`09:07:02`) |
+| **`15`** | FileCreateStreamHash | **Mark-of-the-Web (`Zone.Identifier`)** `HostUrl`/`ReferrerUrl` | **Proves** if `.docm` came from `/verify` URL vs. Outlook! |
+| **`17 / 18`** | Named Pipe Create / Connect | C2 framework indicators (e.g., Cobalt Strike pipes) | Negative check (**none observed**) |
+| **`19 / 20 / 21`** | WMI Filter / Consumer / Binding | Fileless WMI event subscription persistence | **Negative:** no WMI persistence observed |
+| **`22`** | DNS Query | Ties domain lookup to exact `Image` + `ProcessId` | **HIT:** `powershell.exe` → `invoice-review-example[.]com` (`09:06:12`) |
+| **`23 / 26`** | File Delete (Archived / Detected) | Anti-forensics (attacker deleted dropper/lure) | Verify whether `Updater.exe` or `.docm` existed transiently |
+
+### C. Every Other Log Source I Checked & WHY
+
+| Tool / Log Source | Key Streams / Tables | Why I Checked It (1-Line Purpose) |
+| :--- | :--- | :--- |
+| **CrowdStrike Falcon (EDR / CQL / RTR)** | `ProcessRollup2`, `NetworkConnectIP4`, `DnsRequest`, `AsepValueUpdate`, `ScriptControlScanTelemetry`, `ProcessInjected`, **RTR** | Confirm process tree, sensor health, *Detect vs Prevent* mode, fleet IOC sweep, isolate & pull read-only live artifacts **before** reboot |
+| **Proofpoint ATP / TAP** *(equiv: MDO KQL)* | Smart Search, `clicksPermitted`, `messagesDelivered`, TRAP/CLEAR *(MDO: `EmailEvents`, `UrlClickEvents`, `EmailAttachmentInfo`)* | **Prove initial access**, SPF/DKIM/DMARC, retrospective verdict flip, scope all other recipients/clickers & purge mailboxes |
+| **Proxy / SWG** *(Zscaler / Blue Coat)* | HTTP/HTTPS access, `http_status`, `user_agent`, `bytes_in/out`, `category`, `ssl_decrypted` | Confirm `GET /payload` (`200`, `18.6 KB`, *Newly Observed*), check non-browser User-Agent, TLS inspection & beacon jitter |
+| **Next-Gen Firewall (NGFW)** | Rule name, `action`, `session_id`, bytes, east-west ports | Explain *why* TCP/443 passed (policy/TI gap, not "broken FW") + hunt lateral SMB `445`, WinRM `5985/5986`, RDP `3389` |
+| **Core DNS** *(Infoblox / BIND)* | `query`, `query_type`, `response_code`, `answers`, `ttl` | Correlate resolver timeline with Sysmon `22` & check DGA/other newly registered domains |
+| **NDR / Zeek & PCAP** | `conn.log`, `dns.log`, `ssl.log` (**JA3/JA3S**), `tshark` | Network visibility & TLS fingerprinting **even when TLS decryption is off** |
+| **AD / Entra ID / VPN / DHCP** | `4624/4648/4769`, `SigninLogs`, `AADNonInteractiveUserSignInLogs`, `AuditLogs`, DHCP lease | Confirm `10.20.14.25` belonged to `j.smith` + catch **cookie/token replay**, MFA changes, or OAuth abuse (*no LSASS needed!*) |
+| **Threat Intel & Sandbox** | VirusTotal, URLScan, MISP, Falcon/Joe Sandbox (`olevba`) | Domain age, passive DNS, ASN, macro/payload deobfuscation — **never** browse live phishing links from corp host |
+| **DFIR / Memory Forensics** | **Velociraptor / KAPE** (Prefetch, Amcache, Shimcache, SRUM, `ConsoleHost_history.txt`, Browser History) + **Volatility 3** (`malfind`, `netscan`) | Recover **fileless stage-2 payload from RAM** and confirm URL-download vs. Outlook-attachment execution |
+
+### D. 5-Second Memory Hooks (Never Mix These Up!)
+
+| Concept | Crisp Hook to Remember |
+| :--- | :--- |
+| **PID Correlation** | `4688` = **Hex** (`0x12D4`) · Sysmon/`4104` = **Decimal** (`4820` + `ProcessGuid`) · Falcon = **64-bit `ContextProcessId`** (OS PID in `RawProcessId`) |
+| **`0x3E7` Trap** | `0x3E7` = **`LOCAL SYSTEM`** — regular user `j.smith` must match an interactive `4624` Type `2`/`10` logon ID! |
+| **`HKCU` vs `HKLM`** | Standard Finance user has **no local admin**, so persistence writes to **`HKCU\...\Run`**, not `HKLM` |
+| **Fileless vs Hybrid** | Stage-2 `WebClient`+`FromBase64String` ran **in RAM** (fileless); Run key → `Updater.exe` = **hybrid** persistence attempt |
+| **6 Defense Layers** | `Proofpoint` → `Macro/ASR` → `AV/AMSI` → `Falcon IOA` → `Proxy/DNS` → `NGFW` |
+
+---
+
+## 4. Top 19 Tough SOC L3/L4 Interview Questions & Crisp Answers
 
 ### Q1. "How did you prove it wasn't just a benign Finance Excel/Word macro?"
 - Word spawning obfuscated `powershell.exe` is rare for invoice viewing; **five converging signals** eliminated benign macro: (1) retrospective malicious Proofpoint verdict on the lure, (2) `4104` script block showing `WebClient.DownloadString` + `FromBase64String`, (3) outbound HTTPS to a *Newly Observed / Uncategorized* domain returning `18.6 KB`, (4) unauthorized `HKCU\...\Run\Updater` persistence pointing to `AppData\Roaming`, and (5) no approved IT change/business justification from `j.smith`.
@@ -97,7 +173,7 @@ Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](i
 
 ---
 
-## 4. Red Flags / Interviewer Traps to Avoid
+## 5. Red Flags / Interviewer Traps to Avoid
 
 | Trap | Why Interviewers Dock Points | What To Say Instead |
 | :--- | :--- | :--- |
@@ -110,8 +186,9 @@ Companion speaking guide for [`inc-2026-0142-fileless-powershell-phishing.md`](i
 
 ---
 
-## 5. Quick Pre-Interview Checklist
-- [ ] Memorize the 8-timestamp flow (`09:00` → `09:05` → `09:06:03` → `09:06:08` → `09:06:12` → `09:06:15` → `09:07:02` → `09:12` / `09:20`).
+## 6. Quick Pre-Interview Checklist
+- [ ] Recite the **1-line timeline anchor** (`09:00` → `09:05:41` → `09:06:03` → `09:06:08` → `09:06:12` → `09:06:15` → `09:07:02` → `09:12:30` / `09:20`).
+- [ ] Recall the **4 hit Event IDs** + **3 hit Sysmon IDs** + **2 negative checks** cold (`4688`, `4104`, `4103`, `400/403`; Sysmon `1`, `3`, `13`, `22` + `15` MotW; negative: `10` LSASS, `19–21` WMI).
 - [ ] Know **at least 2 exact queries** cold per tool: Falcon CQL (`ProcessRollup2`, `NetworkConnectIP4`), Splunk (`4104` script block, `tstats` Office→LOLBin), Sysmon (`3`, `13`, `22`), Proofpoint TAP.
-- [ ] Practice the **60-second pitch** aloud once without looking at notes.
-- [ ] Be ready to whiteboard the **Mermaid attack chain** and **6 defense-in-depth layers** (`Proofpoint → Macro/ASR → AV/AMSI → Falcon IOA → Proxy/DNS → NGFW`).
+- [ ] Practice the **20-second hook** and **60-second executive brief** aloud once without looking at notes.
+- [ ] Be ready to whiteboard the **attack chain** and **6 defense-in-depth layers** (`Proofpoint → Macro/ASR → AV/AMSI → Falcon IOA → Proxy/DNS → NGFW`).
