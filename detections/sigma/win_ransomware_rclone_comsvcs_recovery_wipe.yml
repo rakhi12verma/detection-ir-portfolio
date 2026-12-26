@@ -1,0 +1,54 @@
+title: Ransomware Precursor - comsvcs LSASS Dump, Renamed rclone, Recovery Wipe or Audit Clear
+id: c81f9e44-2d73-4f88-91c2-512004500002
+status: test
+description: Detects high-signal enterprise ransomware precursor and impact commands including signed rundll32 comsvcs.dll LSASS dumping, renamed rclone.exe execution via OriginalFileName, recovery/shadow-copy wiping, and Security audit log clearing.
+references:
+    - https://attack.mitre.org/techniques/T1003/001/
+    - https://attack.mitre.org/techniques/T1567/002/
+    - https://attack.mitre.org/techniques/T1490/
+    - https://attack.mitre.org/techniques/T1070/001/
+author: Rakhi Verma
+date: 2026-12-26
+tags:
+    - attack.credential-access
+    - attack.exfiltration
+    - attack.impact
+    - attack.defense-evasion
+    - attack.t1003.001
+    - attack.t1567.002
+    - attack.t1490
+    - attack.t1070.001
+logsource:
+    category: process_creation
+    product: windows
+detection:
+    selection_comsvcs:
+        CommandLine|contains|all:
+            - 'comsvcs'
+            - 'MiniDump'
+    selection_renamed_rclone:
+        OriginalFileName: 'rclone.exe'
+        CommandLine|contains:
+            - ' copy '
+            - ' sync '
+            - ' move '
+    selection_recovery_wipe:
+        CommandLine|contains:
+            - 'vssadmin delete shadows'
+            - 'vssadmin.exe delete shadows'
+            - 'wbadmin delete catalog'
+            - 'wbadmin.exe delete catalog'
+            - 'recoveryenabled No'
+    selection_log_clear:
+        Image|endswith: '\wevtutil.exe'
+        CommandLine|contains|all:
+            - ' cl '
+            - 'Security'
+    filter_approved_rclone:
+        Image|endswith: '\rclone.exe'
+        User|contains: 'svc_approved_backup'
+    condition: selection_comsvcs or (selection_renamed_rclone and not filter_approved_rclone) or selection_recovery_wipe or selection_log_clear
+falsepositives:
+    - Approved IT backup automation using rclone.exe under dedicated service accounts (baseline by parent path, user, and destination)
+    - Authorized lab/disaster-recovery testing of shadow-copy deletion
+level: critical

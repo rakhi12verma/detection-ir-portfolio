@@ -1,0 +1,46 @@
+title: Unsigned DLL Side-Loading from Virtual ISO or User-Writable Path
+id: 7a3e4d12-9b84-4c1f-a2e6-512003880001
+status: test
+description: Detects unsigned DLLs loaded by signed or standard executables from mounted ISO/virtual drive roots or user-writable temporary directories, commonly used in SEO-poisoned ISO ransomware loaders (e.g., version.dll side-loading).
+references:
+    - https://attack.mitre.org/techniques/T1574/001/
+    - https://attack.mitre.org/techniques/T1553/005/
+author: Rakhi Verma
+date: 2026-12-26
+tags:
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.defense-evasion
+    - attack.t1574.001
+    - attack.t1553.005
+logsource:
+    category: image_load
+    product: windows
+detection:
+    selection_signed_false:
+        Signed: 'false'
+    selection_common_hijack_dll:
+        ImageLoaded|endswith:
+            - '\version.dll'
+            - '\libcurl.dll'
+            - '\dbghelp.dll'
+            - '\cryptbase.dll'
+            - '\winhttp.dll'
+            - '\msimg32.dll'
+    selection_suspicious_path:
+        ImageLoaded|contains:
+            - '\AppData\Local\Temp\'
+            - '\Downloads\'
+            - 'E:\'
+            - 'F:\'
+            - 'G:\'
+    filter_system_paths:
+        ImageLoaded|startswith:
+            - 'C:\Windows\System32\'
+            - 'C:\Windows\SysWOW64\'
+            - 'C:\Program Files\'
+            - 'C:\Program Files (x86)\'
+    condition: selection_signed_false and selection_common_hijack_dll and selection_suspicious_path and not filter_system_paths
+falsepositives:
+    - Portable developer utilities or legitimate software installers run from removable USB media (correlate with VHDMP EID 1 and Zone.Identifier MotW)
+level: high
